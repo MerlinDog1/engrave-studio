@@ -18,6 +18,19 @@ Open [http://localhost:3000](http://localhost:3000) with your browser to see the
 
 You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
 
+## Environment setup
+
+Copy `.env.example` to `.env.local` and set keys:
+
+- `GEMINI_API_KEY` (required)
+- `REPLICATE_API_KEY` (optional, for upscale)
+- `ENGRAVE_API_TOKEN` (recommended, protects API routes)
+
+If `ENGRAVE_API_TOKEN` is set, requests to `/api/engrave` and `/api/enhance-prompt` must include:
+
+- `x-api-token: <token>` or
+- `Authorization: Bearer <token>`
+
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 
 ## Learn More
