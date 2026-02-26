@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isRateLimited } from '@/lib/security';
 
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY;
 const MAX_PROMPT_CHARS = 800;
@@ -21,10 +22,18 @@ function checkApiToken(req: NextRequest) {
   return got === token;
 }
 
+function clientIp(req: NextRequest) {
+  return req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
+}
+
 export async function POST(req: NextRequest) {
   try {
     if (!checkApiToken(req)) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
+    }
+
+    if (await isRateLimited(`${clientIp(req)}:enhance`)) {
+      return NextResponse.json({ error: 'Too many requests. Slow down and retry.' }, { status: 429 });
     }
 
     const payload = await req.json();

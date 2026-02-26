@@ -4,6 +4,8 @@ import path from 'path';
 import fs from 'fs/promises';
 import { existsSync } from 'fs';
 import { v4 as uuidv4 } from 'uuid';
+import { isRateLimited, signDownloadToken } from '@/lib/security';
+import { cleanupOldFiles, ensureStorageDir } from '@/lib/storage';
 
 const ART_STYLES = [
   'stippling', 'crosshatch', 'woodcut', 'copperplate',
@@ -17,10 +19,6 @@ const ALLOWED_RES = new Set(['1K', '2K', '4K', '8K', '16K']);
 const MAX_PROMPT_CHARS = 800;
 const MAX_IMAGE_BYTES = 12 * 1024 * 1024;
 
-// best-effort in-memory per-IP throttling
-const reqBucket = new Map<string, number[]>();
-const WINDOW_MS = 60_000;
-const MAX_REQ_PER_WINDOW = 8;
 
 const STYLE_PROMPTS: Record<ArtStyle, string> = {
   stippling: `Binary black and white stippling illustration of [SUBJECT]. High-contrast monochrome pointillism. Composed entirely of large, distinct, pure black dots on a pristine white background. Zero grayscale, no shading, no gradients. Threshold effect, digital ink.`,
@@ -37,14 +35,6 @@ function clientIp(req: NextRequest) {
   return req.headers.get('x-forwarded-for')?.split(',')[0]?.trim() || 'unknown';
 }
 
-function isRateLimited(ip: string) {
-  const now = Date.now();
-  const arr = (reqBucket.get(ip) || []).filter((t) => now - t < WINDOW_MS);
-  if (arr.length >= MAX_REQ_PER_WINDOW) return true;
-  arr.push(now);
-  reqBucket.set(ip, arr);
-  return false;
-}
 
 function checkApiToken(req: NextRequest) {
   const token = process.env.ENGRAVE_API_TOKEN;
@@ -53,21 +43,6 @@ function checkApiToken(req: NextRequest) {
   return got === token;
 }
 
-async function cleanupOldTempFiles(tempDir: string, maxAgeMs = 24 * 60 * 60 * 1000) {
-  try {
-    const now = Date.now();
-    const files = await fs.readdir(tempDir);
-    await Promise.all(files.map(async (name) => {
-      const fp = path.join(tempDir, name);
-      const st = await fs.stat(fp);
-      if (now - st.mtimeMs > maxAgeMs) {
-        await fs.unlink(fp).catch(() => {});
-      }
-    }));
-  } catch {
-    // non-fatal
-  }
-}
 
 export async function POST(req: NextRequest) {
   const encoder = new TextEncoder();
@@ -77,7 +52,7 @@ export async function POST(req: NextRequest) {
   }
 
   const ip = clientIp(req);
-  if (isRateLimited(ip)) {
+  if (await isRateLimited(ip)) {
     return NextResponse.json({ error: 'Too many requests. Slow down and retry.' }, { status: 429 });
   }
 
@@ -134,14 +109,16 @@ export async function POST(req: NextRequest) {
 
         const projectRoot = process.cwd();
         const scriptsDir = path.join(projectRoot, 'public', 'scripts');
-        const tempDir = path.join(projectRoot, 'public', 'temp');
-        if (!existsSync(tempDir)) await fs.mkdir(tempDir, { recursive: true });
-        await cleanupOldTempFiles(tempDir);
+        const storageRoot = await ensureStorageDir();
+        await cleanupOldFiles(storageRoot);
 
         const id = uuidv4();
-        const inputPath = path.join(tempDir, `input_${id}.png`);
-        const genPath = path.join(tempDir, `gen_${id}.png`);
-        const svgPath = path.join(tempDir, `engrave_${id}.svg`);
+        const inputName = `input_${id}.png`;
+        const genName = `gen_${id}.png`;
+        const svgName = `engrave_${id}.svg`;
+        const inputPath = path.join(storageRoot, inputName);
+        const genPath = path.join(storageRoot, genName);
+        const svgPath = path.join(storageRoot, svgName);
 
         send(`Starting ${style} engraving (${aspectRatio})...`);
 
@@ -188,7 +165,7 @@ export async function POST(req: NextRequest) {
         await runPythonWithLogs(scriptsDir, 'generate_image.py', genArgs, send);
         send('Image generated', 'success');
 
-        const upscaledPath = path.join(tempDir, `upscaled_${id}.png`);
+        const upscaledPath = path.join(storageRoot, `upscaled_${id}.png`);
         const replicateKey = process.env.REPLICATE_API_KEY;
 
         if (replicateKey) {
@@ -219,9 +196,12 @@ export async function POST(req: NextRequest) {
           if (existsSync(f)) await fs.unlink(f).catch(() => {});
         }
 
+        const resultToken = signDownloadToken(svgName);
+        const pngToken = signDownloadToken(genName);
+
         send('Engraving complete!', 'success', {
-          resultUrl: `/temp/engrave_${id}.svg`,
-          pngUrl: `/temp/gen_${id}.png`
+          resultUrl: `/api/download?token=${encodeURIComponent(resultToken)}`,
+          pngUrl: `/api/download?token=${encodeURIComponent(pngToken)}`
         });
         controller.close();
       } catch (error) {

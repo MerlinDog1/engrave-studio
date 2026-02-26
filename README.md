@@ -1,49 +1,52 @@
-This is a [Next.js](https://nextjs.org) project bootstrapped with [`create-next-app`](https://nextjs.org/docs/app/api-reference/cli/create-next-app).
+# Engrave Studio
+
+Next.js app for AI-assisted engraving generation (PNG + SVG) with streamed pipeline logs.
 
 ## Getting Started
 
-First, run the development server:
-
 ```bash
+npm install
 npm run dev
-# or
-yarn dev
-# or
-pnpm dev
-# or
-bun dev
 ```
 
-Open [http://localhost:3000](http://localhost:3000) with your browser to see the result.
-
-You can start editing the page by modifying `app/page.tsx`. The page auto-updates as you edit the file.
+Open `http://localhost:3000`.
 
 ## Environment setup
 
-Copy `.env.example` to `.env.local` and set keys:
+Copy `.env.example` to `.env.local` and configure:
 
-- `GEMINI_API_KEY` (required)
-- `REPLICATE_API_KEY` (optional, for upscale)
-- `ENGRAVE_API_TOKEN` (recommended, protects API routes)
+### Required
 
-If `ENGRAVE_API_TOKEN` is set, requests to `/api/engrave` and `/api/enhance-prompt` must include:
+- `GEMINI_API_KEY` - prompt enhancement + generation scripts
+- `ENGRAVE_DOWNLOAD_TOKEN_SECRET` - HMAC secret for signed download URLs (set this in production)
 
-- `x-api-token: <token>` or
-- `Authorization: Bearer <token>`
+### Optional
 
-This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
+- `REPLICATE_API_KEY` - enables 2x upscale stage
+- `ENGRAVE_API_TOKEN` - protects API routes (`x-api-token` or `Authorization: Bearer ...`)
+- `ENGRAVE_STORAGE_DIR` - private output directory (default: `.runtime-temp/engrave`)
+- `DOWNLOAD_TOKEN_TTL_SECONDS` - signed download URL lifetime (default: `600`)
+- `RATE_LIMIT_MAX_REQUESTS` / `RATE_LIMIT_WINDOW_MS` - tune throttling (default `8` per `60s`)
+- `UPSTASH_REDIS_REST_URL` + `UPSTASH_REDIS_REST_TOKEN` - enable persistent rate limiting across instances
 
-## Learn More
+## Phase-2 hardening changes
 
-To learn more about Next.js, take a look at the following resources:
+- Generated artifacts are now stored in a private runtime directory (not in `/public`).
+- API now returns signed, short-lived download URLs (`/api/download?token=...`) instead of direct `/temp/...` links.
+- `/api/download` verifies HMAC signature + expiry and enforces safe path resolution (blocks traversal).
+- Rate limiting now prefers Upstash Redis when configured, with automatic in-memory fallback.
 
-- [Next.js Documentation](https://nextjs.org/docs) - learn about Next.js features and API.
-- [Learn Next.js](https://nextjs.org/learn) - an interactive Next.js tutorial.
+## Deployment notes
 
-You can check out [the Next.js GitHub repository](https://github.com/vercel/next.js) - your feedback and contributions are welcome!
+- Ensure the runtime storage directory is writable by your app process.
+- If deploying multiple instances, configure Upstash Redis so throttling is shared.
+- Rotate `ENGRAVE_DOWNLOAD_TOKEN_SECRET` carefully: existing signed links become invalid immediately.
 
-## Deploy on Vercel
+## Scripts
 
-The easiest way to deploy your Next.js app is to use the [Vercel Platform](https://vercel.com/new?utm_medium=default-template&filter=next.js&utm_source=create-next-app&utm_campaign=create-next-app-readme) from the creators of Next.js.
-
-Check out our [Next.js deployment documentation](https://nextjs.org/docs/app/building-your-application/deploying) for more details.
+```bash
+npm run dev
+npm run build
+npm run start
+npm run lint
+```

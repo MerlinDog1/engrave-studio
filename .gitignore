@@ -35,8 +35,7 @@ yarn-error.log*
 !.env.example
 
 # generated artifacts
-public/temp/*
-!public/temp/.gitkeep
+.runtime-temp/
 
 # vercel
 .vercel
